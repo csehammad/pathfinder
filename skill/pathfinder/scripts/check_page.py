@@ -36,7 +36,7 @@ async def run(a):
         print('  data  ', counts)
         before = len(errs); await pg.goto(url + '#start'); await pg.wait_for_timeout(1200)
         tabs = await js("document.querySelectorAll('#tsegs .tseg').length")
-        ok('start here: a tour of slides', len(errs) == before and tabs >= 3 and await js("document.querySelectorAll('#tslide .stfact').length") >= 3, f'{tabs} slides'); await shot('start')
+        ok('dashboard: a tour of slides', len(errs) == before and tabs >= 3 and await js("document.querySelectorAll('#tslide .stfact').length") >= 3, f'{tabs} slides'); await shot('start')
         drawn = 0
         for i in range(tabs):
             await js(f"document.querySelectorAll('#tsegs .tseg')[{i}].click()"); await pg.wait_for_timeout(380)
@@ -47,6 +47,12 @@ async def run(a):
         await pg.keyboard.press('ArrowRight'); await pg.wait_for_timeout(350)
         second = await js("document.querySelector('#tcount').textContent"); await js("document.querySelector('#tprev').click()"); await pg.wait_for_timeout(350)
         ok('arrow keys and buttons move through the tour', second.startswith('02') and (await js("document.querySelector('#tcount').textContent")).startswith('01'), second)
+        await js("document.querySelectorAll('#tsegs .tseg')[0].click()"); await pg.goto(url + '#modules'); await pg.wait_for_timeout(500); await pg.goto(url + '#start'); await pg.wait_for_timeout(600)
+        ok('dashboard: the counter is right after coming back', (await js("document.querySelector('#tcount').textContent")).startswith('01'))
+        secs = await js("[document.querySelectorAll('#navsub a').length, document.querySelectorAll('.tsec').length]")
+        await js("[...document.querySelectorAll('#navsub a')].pop().click()"); await pg.wait_for_timeout(500)
+        ok('dashboard: its sections are nested in the menu', secs[0] == secs[1] and secs[0] >= 2 and await js("(() => { const a = document.querySelector('#navsub a[aria-current=page]'); return !!a && a === [...document.querySelectorAll('#navsub a')].pop() && document.querySelector('#sttitle').textContent === a.dataset.sec; })()"), f'{secs[0]} sections')
+        await js("document.querySelectorAll('#tsegs .tseg')[0].click()"); await pg.wait_for_timeout(300)
         ok('headline numbers and slides carry icons', await js("document.querySelectorAll('.stfact .sico').length") >= 3 and await js("document.querySelectorAll('#tslide .kick .sico').length") >= 1)
         wide = await js("Math.max(0, ...[...document.querySelectorAll('#stbody .sico')].map((e) => e.getBoundingClientRect().width))")
         ok('icons keep their size', wide <= 30, f'widest {wide}px')
@@ -61,11 +67,14 @@ async def run(a):
             await js("document.querySelector('#dclose').click()")
         themes = await js("[...document.querySelectorAll('#thememenu [data-theme]')].map((b) => b.dataset.theme)")
         applied = []
+        sizes = {}  # every theme uses the one type scale (--fs-* tokens)
         for t in themes:
             await js(f"document.querySelector('#thememenu [data-theme={t}]').click()"); await pg.wait_for_timeout(350)
             if await js("document.documentElement.dataset.theme") == t and await js("getComputedStyle(document.body).backgroundColor") : applied.append(await js("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()"))
+            sizes[t] = await js("['body', '.nav a', '.navh', 'main .view.on :is(h2,h3)', 'main .view.on :is(p,li)', 'button.btn'].map((s) => { const e = document.querySelector(s); return e ? getComputedStyle(e).fontSize : '' }).join(' ')")
             await shot(f'theme-{t}')
         ok('themes: the picker lists them and each one applies', len(themes) >= 4 and len(set(applied)) == len(themes) and len(errs) == before, ', '.join(themes))
+        ok('themes: text sizes are the same in every theme', len(set(sizes.values())) == 1, ' | '.join(sorted(set(sizes.values()))))
         await js("document.querySelector('#thememenu [data-theme=mint]') && document.querySelector('#thememenu [data-theme=mint]').click()"); await pg.wait_for_timeout(300)
         if await js("((__rp.D.services || {}).list || []).length"):
             await pg.goto(url + '#services'); await pg.wait_for_timeout(900)
@@ -107,6 +116,14 @@ async def run(a):
         await pg.goto(url + '#control'); await pg.wait_for_timeout(1200)
         await pg.goto('about:blank'); await pg.goto(url + '#control'); await pg.wait_for_timeout(1800)      # a fresh load, so the default view is what shows
         ok('at a glance opens as a mind map grouped by feature', await js("!!document.querySelector('#qvstage.qv-mind canvas')") and await js("document.querySelector('[data-group=feature]').getAttribute('aria-pressed')") == 'true')
+        bar = "(() => { const c = document.querySelector('#v-control .zctl'), s = c.parentElement.firstElementChild; return [s.offsetWidth - c.offsetLeft - c.offsetWidth, c.offsetTop]; })()"
+        ok('diagram controls rest top right inside the diagram', await js(bar) in ([10, 10], [28, 10]), str(await js(bar)))
+        grip = await pg.query_selector('#v-control .zgrip')
+        await grip.scroll_into_view_if_needed(); g = await grip.bounding_box(); x, y = g['x'] + g['width'] / 2, g['y'] + g['height'] / 2; home = await js(bar)
+        await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x - 150, y + 90, steps=4); await pg.mouse.up(); await pg.wait_for_timeout(200)
+        moved = await js(bar); await pg.reload(); await pg.wait_for_timeout(1800)
+        ok('the controls can be dragged and stay put after a reload', moved == [home[0] + 150, home[1] + 90] and await js(bar) == moved, f'{home} to {moved}')
+        await pg.dblclick('#v-control .zgrip'); await pg.wait_for_timeout(200); ok('a double click puts the controls back', await js(bar) == home)
         fb = await pg.query_selector('#v-control [data-fs]')
         if fb:
             await fb.evaluate('(e) => e.click()'); await pg.wait_for_timeout(700)
